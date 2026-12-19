@@ -9,7 +9,6 @@ import { AddressInput } from './AddressInput';
 import { MessageCircle } from 'lucide-react';
 import { STORE_WHATSAPP } from '@/lib/settings';
 import { getEffectivePrice } from '@/store/useCartStore';
-import { supabase } from '@/lib/supabase';
 
 interface OrderFormProps {
   items?: any[];
@@ -71,17 +70,10 @@ export function OrderForm({ items, totalPrice, product, quantity, success, setSu
     let cancelled = false;
     const load = async () => {
       try {
-        const now = Date.now();
-        const { data } = await supabase
-          .from('promo_codes')
-          .select('expires_at, max_uses, used_count')
-          .eq('active', true);
+        const res = await fetch('/api/promo/active', { cache: 'no-store' });
+        const json = await res.json();
         if (cancelled) return;
-        const ok = (data || []).some((p: any) =>
-          (!p.expires_at || new Date(p.expires_at).getTime() >= now) &&
-          (p.max_uses == null || (p.used_count ?? 0) < p.max_uses)
-        );
-        setHasActivePromo(ok);
+        setHasActivePromo(json.hasActivePromo === true);
       } catch {
         if (!cancelled) setHasActivePromo(false);
       }

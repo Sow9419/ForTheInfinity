@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { HeroSlide } from '@/types';
-import { supabase, getProductImageUrl } from '@/lib/supabase';
+import { getProductImageUrl } from '@/lib/supabase';
 
 export function useHeroSections() {
   const [heroSlides, setHeroSlides] = useState<HeroSlide[]>([]);
@@ -10,14 +10,11 @@ export function useHeroSections() {
   useEffect(() => {
     async function fetchHeroSlides() {
       try {
-        const { data, error: supabaseError } = await supabase
-          .from('hero_sections')
-          .select('*')
-          .order('created_at', { ascending: false });
+        const res = await fetch('/api/hero-sections', { cache: 'no-store' });
+        const json = await res.json();
+        if (!res.ok || json.error) throw new Error(json.error?.message || 'Erreur de chargement');
 
-        if (supabaseError) throw supabaseError;
-
-        const mapped = (data || []).map((record: any) => ({
+        const mapped = (json.data || []).map((record: any) => ({
           id: record.id,
           image: getProductImageUrl(record.image),
           title: record.title,

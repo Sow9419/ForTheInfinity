@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Product } from '@/types';
-import { supabase } from '@/lib/supabase';
-import { mapProductRecord, PRODUCTS_SELECT } from '@/lib/product-mapping';
+import { mapProductRecord } from '@/lib/product-mapping';
 
 export function useProducts() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -11,24 +10,10 @@ export function useProducts() {
   useEffect(() => {
     async function fetchProducts() {
       try {
-        // 1) Requête avec les tailles jointes (nécessite la migration commerce)
-        let data: any[] | null = null;
-        const joined = await supabase
-          .from('products')
-          .select(PRODUCTS_SELECT)
-          .order('created_at', { ascending: false });
-
-        if (joined.error) {
-          // 2) Fallback : requête simple si la relation n'existe pas encore
-          const plain = await supabase
-            .from('products')
-            .select('*')
-            .order('created_at', { ascending: false });
-          if (plain.error) throw plain.error;
-          data = plain.data;
-        } else {
-          data = joined.data;
-        }
+        const res = await fetch('/api/products', { cache: 'no-store' });
+        const json = await res.json();
+        if (!res.ok || json.error) throw new Error(json.error?.message || 'Impossible de charger les produits');
+        const data: any[] = json.data;
 
         setProducts((data || []).map((record: any) => mapProductRecord(record, record.product_sizes)));
       } catch (err: any) {

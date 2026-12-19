@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { query } from '@/lib/server/db';
 
 /**
  * POST /api/promo/validate
@@ -23,13 +23,10 @@ export async function POST(request: Request) {
 
     const normalized = code.trim().toUpperCase();
 
-    const { data: promo, error } = await supabase
-      .from('promo_codes')
-      .select('*')
-      .ilike('code', normalized)
-      .single();
+    const promoRows = await query('select * from promo_codes where upper(code) = $1 limit 1', [normalized]);
+    const promo = promoRows[0];
 
-    if (error || !promo) {
+    if (!promo) {
       return NextResponse.json({ valid: false, message: 'Code promo invalide' });
     }
 
