@@ -38,8 +38,15 @@ const { rows } = await db.query(`
   union select unnest(images) from products
   union select image from hero_sections where image <> ''`);
 await db.end();
-const keys = [...new Set(rows.map((r) => r.p).filter((p) => p && !p.startsWith('http')))];
+let keys = [...new Set(rows.map((r) => r.p).filter((p) => p && !p.startsWith('http')))];
 console.log(`${keys.length} image(s) référencée(s) en base`);
+// --keys-file <fichier> : un chemin par ligne (ex. tout le contenu du bucket, y compris les fichiers non référencés)
+const kfIdx = process.argv.indexOf('--keys-file');
+if (kfIdx > -1) {
+  const extra = (await readFile(process.argv[kfIdx + 1], 'utf8')).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  keys = [...new Set([...keys, ...extra])];
+  console.log(`${keys.length} image(s) au total avec le fichier de clés`);
+}
 
 const exists = async (Key) => {
   try { await s3.send(new HeadObjectCommand({ Bucket: process.env.R2_BUCKET, Key })); return true; } catch { return false; }
