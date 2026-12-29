@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { query, pool } from '@/lib/server/db';
 import { Resend } from 'resend';
 import { generateOrderEmailHtml } from '@/components/emails/OrderEmail';
 
@@ -28,11 +28,7 @@ export async function POST(request: Request) {
     if (promo_code) {
       try {
         const normalized = String(promo_code).trim().toUpperCase();
-        const { data: promo } = await supabase
-          .from('promo_codes')
-          .select('*')
-          .ilike('code', normalized)
-          .maybeSingle();
+        const promo = (await query('select * from promo_codes where upper(code) = $1 limit 1', [normalized]))[0];
 
         const isValid =
           !!promo &&
@@ -67,95 +63,40 @@ export async function POST(request: Request) {
       ? Math.max(0, itemsSubtotal - appliedDiscount)
       : Math.max(0, Number(total) || 0);
 
-    // 1. Créer la commande client
-    //    -> Si la migration commerce n'est pas encore exécutée (colonnes promo_code/discount absentes),
-    //       on retente l'insert sans ces colonnes pour ne jamais bloquer une commande.
-    let order: any = null;
-    let orderError: any = null;
+    // 1 + 2. Créer la commande et ses lignes dans une seule transaction :
+    //        soit tout est enregistré, soit rien (jamais de commande à moitié créée).
+    if (!hasItems) throw new Error('Panier vide');
+    let orderId: string;
     {
-      const full = await supabase
-        .from('orders')
-        .insert([
-          {
-            full_name: name,
-            phone: phone,
-            city: city || "Bamako",
-            address: address,
-            total: finalTotal,
-            promo_code: appliedPromoCode,
-            discount: appliedDiscount,
-            status: "Nouveau"
-          }
-        ])
-        .select()
-        .single();
-      order = full.data;
-      orderError = full.error;
-
-      if (orderError) {
-        const minimal = await supabase
-          .from('orders')
-          .insert([
-            {
-              full_name: name,
-              phone: phone,
-              city: city || "Bamako",
-              address: address,
-              total: total,
-              status: "Nouveau"
-            }
-          ])
-          .select()
-          .single();
-        order = minimal.data;
-        orderError = minimal.error;
-      }
-    }
-
-    if (orderError) throw orderError;
-
-    const orderId = order.id;
-
-    // 2. Créer les OrderItems liés à cette commande
-    //    -> Idem : fallback si la colonne `price` (snapshot) n'existe pas encore.
-    let itemsError: any = null;
-    {
-      const withPrice = await supabase
-        .from('order_items')
-        .insert(
-          items.map((item: any) => ({
-            order_id: orderId,
-            product_id: item.id,
-            quantity: item.quantity,
-            size: item.selectedSizes?.join(', ') || '',
-            price: item.price ?? null
-          }))
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const orderRes = await client.query(
+          `insert into orders (full_name, phone, city, address, total, promo_code, discount, status)
+           values ($1, $2, $3, $4, $5, $6, $7, 'Nouveau') returning id`,
+          [name, phone, city || 'Bamako', address, finalTotal, appliedPromoCode, appliedDiscount]
         );
-      itemsError = withPrice.error;
-
-      if (itemsError) {
-        const fallback = await supabase
-          .from('order_items')
-          .insert(
-            items.map((item: any) => ({
-              order_id: orderId,
-              product_id: item.id,
-              quantity: item.quantity,
-              size: item.selectedSizes?.join(', ') || ''
-            }))
+        orderId = orderRes.rows[0].id;
+        for (const item of items) {
+          await client.query(
+            `insert into order_items (order_id, product_id, quantity, size, price) values ($1, $2, $3, $4, $5)`,
+            [orderId, item.id, item.quantity || 1, item.selectedSizes?.join(', ') || '', item.price ?? null]
           );
-        itemsError = fallback.error;
+        }
+        await client.query('commit');
+      } catch (txError) {
+        await client.query('rollback');
+        throw txError;
+      } finally {
+        client.release();
       }
     }
-
-    if (itemsError) throw itemsError;
 
     // 2b. Incrémenter le compteur d'usage du code promo — UNIQUEMENT si le code
     //     est encore valide après revalidation serveur.
     if (appliedPromoCode) {
       try {
-        const { error: promoErr } = await supabase.rpc('increment_promo_usage', { p_code: appliedPromoCode });
-        if (promoErr) console.error('Promo usage increment error:', promoErr);
+        await query('update promo_codes set used_count = used_count + 1 where upper(code) = upper($1)', [appliedPromoCode]);
       } catch (e) {
         console.error('Promo usage increment failed:', e);
       }

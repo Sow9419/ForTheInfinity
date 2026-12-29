@@ -2,7 +2,6 @@
 
 import { useEffect } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 
 export function VisitorTracker() {
   const pathname = usePathname();
@@ -16,10 +15,15 @@ export function VisitorTracker() {
       }
 
       try {
-        await supabase.from('visitor_stats').insert([{
-          page_path: pathname + (searchParams.toString() ? `?${searchParams.toString()}` : ''),
-          user_agent: window.navigator.userAgent,
-        }]);
+        await fetch('/api/visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            page_path: pathname + (searchParams.toString() ? `?${searchParams.toString()}` : ''),
+            user_agent: window.navigator.userAgent,
+          }),
+          keepalive: true,
+        });
       } catch (error) {
         console.error('Failed to track visit:', error);
       }

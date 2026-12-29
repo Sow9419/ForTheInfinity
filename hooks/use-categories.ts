@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
 
 export function useCategories() {
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
@@ -9,13 +8,10 @@ export function useCategories() {
   useEffect(() => {
     async function fetchCategories() {
       try {
-        const { data, error: supabaseError } = await supabase
-          .from('categories')
-          .select('*')
-          .order('name');
-
-        if (supabaseError) throw supabaseError;
-        setCategories(data || []);
+        const res = await fetch('/api/categories', { cache: 'no-store' });
+        const json = await res.json();
+        if (!res.ok || json.error) throw new Error(json.error?.message || 'Erreur de chargement');
+        setCategories(json.data || []);
       } catch (err: any) {
         setError(err.message);
       } finally {

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { supabase, getProductImageUrl } from '@/lib/supabase';
-import { mapProductRecord, PRODUCTS_SELECT } from '@/lib/product-mapping';
+import { getProductImageUrl } from '@/lib/supabase';
+import { mapProductRecord } from '@/lib/product-mapping';
 
 export function useProduct(id: string) {
   const [product, setProduct] = useState<any>(null);
@@ -15,26 +15,10 @@ export function useProduct(id: string) {
 
     async function fetchProduct() {
       try {
-        // 1) Avec les tailles jointes (nécessite la migration commerce)
-        let record: any = null;
-        const joined = await supabase
-          .from('products')
-          .select(PRODUCTS_SELECT)
-          .eq('id', id)
-          .single();
-
-        if (joined.error) {
-          // 2) Fallback : requête simple si la relation n'existe pas encore
-          const plain = await supabase
-            .from('products')
-            .select('*')
-            .eq('id', id)
-            .single();
-          if (plain.error) throw plain.error;
-          record = plain.data;
-        } else {
-          record = joined.data;
-        }
+        const res = await fetch(`/api/products/${id}`, { cache: 'no-store' });
+        const json = await res.json();
+        if (!res.ok || json.error) throw new Error(json.error?.message || 'Product not found');
+        const record: any = json.data;
 
         if (record) {
           const mapped = mapProductRecord(record, record.product_sizes);

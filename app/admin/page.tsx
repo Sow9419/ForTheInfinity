@@ -136,102 +136,54 @@ export default function AdminPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      // Products (avec les tailles liées pour le modal d'édition)
-      let productsRaw: any[] | null = null;
-      const productsJoined = await supabase
-        .from('products')
-        .select('*, product_sizes(size_id, in_stock, sizes(id, name, position))')
-        .order('created_at', { ascending: false });
-      if (productsJoined.error) {
-        // Fallback si la migration commerce n'est pas encore exécutée
-        const productsPlain = await supabase.from('products').select('*').order('created_at', { ascending: false });
-        if (productsPlain.error) console.error('Products fetch error:', productsPlain.error);
-        productsRaw = productsPlain.data;
-      } else {
-        productsRaw = productsJoined.data;
+      const res = await fetch('/api/admin/data', { cache: 'no-store', credentials: 'same-origin' });
+      if (res.status === 401) {
+        router.push('/authentification');
+        return;
       }
-      if (productsRaw) {
-        setProducts(productsRaw.map((record: any) => ({
-          ...record,
-          inStock: record.in_stock !== false,
-          promoPrice: record.promo_price != null ? Number(record.promo_price) : null,
-          isLimited: record.is_limited === true,
-          isNew: record.is_new === true,
-          sizes: (record.product_sizes || [])
-            .map((ps: any) => ({ sizeId: ps.size_id, name: ps.sizes?.name || '', position: ps.sizes?.position ?? 99, inStock: ps.in_stock !== false }))
-            .sort((a: any, b: any) => a.position - b.position),
-        })));
-      }
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error?.message || 'Erreur de chargement');
 
-      // Categories
-      const { data: categoriesData, error: catErr } = await supabase.from('categories').select('*').order('created_at', { ascending: false });
-      if (catErr) console.error('Categories fetch error:', catErr);
-      if (categoriesData) setCategories(categoriesData);
+      const productsRaw: any[] = json.products || [];
+      setProducts(productsRaw.map((record: any) => ({
+        ...record,
+        inStock: record.in_stock !== false,
+        promoPrice: record.promo_price != null ? Number(record.promo_price) : null,
+        isLimited: record.is_limited === true,
+        isNew: record.is_new === true,
+        sizes: (record.product_sizes || [])
+          .map((ps: any) => ({ sizeId: ps.size_id, name: ps.sizes?.name || '', position: ps.sizes?.position ?? 99, inStock: ps.in_stock !== false }))
+          .sort((a: any, b: any) => a.position - b.position),
+      })));
 
-      // Hero sections
-      const { data: heroData, error: heroErr } = await supabase.from('hero_sections').select('*').order('created_at', { ascending: false });
-      if (heroErr) console.error('Hero sections fetch error:', heroErr);
-      if (heroData) {
-        setHeroSections(heroData.map((record: any) => ({ id: record.id, image: record.image, title: record.title, description: record.description, position: record.position })));
-      }
+      setCategories(json.categories || []);
+      setHeroSections((json.heroSections || []).map((record: any) => ({ id: record.id, image: record.image, title: record.title, description: record.description, position: record.position })));
+      setSizes((json.sizes || []).map((s: any) => ({ id: s.id, name: s.name, position: s.position })));
+      setPromoCodes((json.promoCodes || []).map((p: any) => ({
+        id: p.id,
+        code: p.code,
+        discountPercent: Number(p.discount_percent),
+        active: p.active,
+        expiresAt: p.expires_at,
+        maxUses: p.max_uses,
+        usedCount: p.used_count || 0,
+        productIds: p.product_ids || null,
+      })));
 
-      // Tailles globales (existe après la migration commerce)
-      const { data: sizesData, error: sizesErr } = await supabase.from('sizes').select('*').order('position', { ascending: true });
-      if (sizesErr) console.warn('Sizes fetch (migration commerce pas encore exécutée ?):', sizesErr.message);
-      if (sizesData) setSizes(sizesData.map((s: any) => ({ id: s.id, name: s.name, position: s.position })));
-
-      // Codes promo (existe après la migration commerce)
-      const { data: promoData, error: promoErr } = await supabase.from('promo_codes').select('*').order('created_at', { ascending: false });
-      if (promoErr) console.warn('Promo codes fetch (migration commerce pas encore exécutée ?):', promoErr.message);
-      if (promoData) {
-        setPromoCodes(promoData.map((p: any) => ({
-          id: p.id,
-          code: p.code,
-          discountPercent: Number(p.discount_percent),
-          active: p.active,
-          expiresAt: p.expires_at,
-          maxUses: p.max_uses,
-          usedCount: p.used_count || 0,
-          productIds: p.product_ids || null,
-        })));
-      }
-
-      // Orders with joined items
-      const { data: ordersData, error: orderErr } = await supabase
-        .from('orders')
-        .select('*, order_items(*, products(*))')
-        .order('created_at', { ascending: false });
-
-      if (orderErr) console.error('Orders fetch error:', orderErr);
-
-      if (ordersData) {
-        setOrders(ordersData);
-        const totalRevenue = ordersData.reduce((acc, order) => acc + (Number(order.total) || 0), 0);
-
-        try {
-          // Fetch real visitors - optional table
-          const { count: visitorCount } = await supabase.from('visitor_stats').select('*', { count: 'exact', head: true });
-          setKpis({
-            ordersCount: ordersData.length,
-            productsCount: productsRaw?.length || 0,
-            revenue: totalRevenue,
-            visitorCount: visitorCount || 0
-          });
-        } catch (e) {
-          setKpis({
-            ordersCount: ordersData.length,
-            productsCount: productsRaw?.length || 0,
-            revenue: totalRevenue,
-            visitorCount: 0
-          });
-        }
-      }
+      const ordersData: any[] = json.orders || [];
+      setOrders(ordersData);
+      setKpis({
+        ordersCount: ordersData.length,
+        productsCount: productsRaw.length,
+        revenue: ordersData.reduce((acc, order) => acc + (Number(order.total) || 0), 0),
+        visitorCount: json.visitorCount || 0,
+      });
     } catch (error) {
       console.error('General fetch error:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     const checkUser = async () => {
@@ -249,21 +201,11 @@ export default function AdminPage() {
 
     checkUser();
 
-    // Real-time subscriptions
-    const channels = [
-      supabase.channel('admin-changes')
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'orders' }, () => fetchData())
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'products' }, () => fetchData())
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'product_sizes' }, () => fetchData())
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'sizes' }, () => fetchData())
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'promo_codes' }, () => fetchData())
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'categories' }, () => fetchData())
-        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'hero_sections' }, () => fetchData())
-        .subscribe()
-    ];
+    // Rafraîchissement automatique (remplace l'ancien temps réel)
+    const interval = setInterval(() => fetchData(), 30000);
 
     return () => {
-      channels.forEach(ch => supabase.removeChannel(ch));
+      clearInterval(interval);
     };
   }, [router, fetchData]);
 
